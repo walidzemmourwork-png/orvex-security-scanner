@@ -68,11 +68,16 @@ class TlsProbeTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         cert, key = Path(folder.name, "c.pem"), Path(folder.name, "k.pem")
+        # Some installations point openssl at a configuration file that does not exist.
+        config = Path(folder.name, "openssl.cnf")
+        config.write_text("[req]\ndistinguished_name = dn\n[dn]\n", encoding="ascii")
         subprocess.run(
             [
                 "openssl",
                 "req",
                 "-x509",
+                "-config",
+                str(config),
                 "-newkey",
                 "rsa:2048",
                 "-nodes",
