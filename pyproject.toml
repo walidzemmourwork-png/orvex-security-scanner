@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "orvexscan"
-version = "0.2.0"
+version = "0.3.0"
 description = "Low-impact security configuration checks for sites you are authorized to test"
 readme = "README.md"
 license = "MIT"
