@@ -1,0 +1,20 @@
+ORVEX Security Scanner 0.1.0
+Target: http://127.0.0.1:8080/WebGoat/login
+HTTP requests sent: 7
+
+[MEDIUM] HDR-CSP-MISSING: No Content-Security-Policy
+    fix: Define a policy; start in report-only mode.
+[MEDIUM] HDR-FRAMING: Page can be framed (clickjacking)
+    fix: Add frame-ancestors 'none' or 'self'.
+[MEDIUM] HTTP-PLAINTEXT: Content is served without TLS
+    fix: Serve the site over HTTPS.
+[LOW] HDR-NOSNIFF: MIME sniffing is not disabled
+    fix: Send X-Content-Type-Options: nosniff.
+[LOW] HDR-REFERRER: No Referrer-Policy
+    fix: Send strict-origin-when-cross-origin or stricter.
+[INFO] HDR-PERMISSIONS: No Permissions-Policy
+    fix: Disable browser features the site does not use.
+[INFO] SECTXT-MISSING: No security.txt
+    fix: Publish /.well-known/security.txt (RFC 9116).
+
+Not checked: e-mail DNS and DNSSEC (enable with --dns-domain)

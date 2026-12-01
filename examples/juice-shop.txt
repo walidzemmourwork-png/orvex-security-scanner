@@ -1,0 +1,14 @@
+ORVEX Security Scanner 0.1.0
+Target: http://127.0.0.1:3333/
+HTTP requests sent: 7
+
+[MEDIUM] HDR-CSP-MISSING: No Content-Security-Policy
+    fix: Define a policy; start in report-only mode.
+[MEDIUM] HTTP-PLAINTEXT: Content is served without TLS
+    fix: Serve the site over HTTPS.
+[LOW] HDR-REFERRER: No Referrer-Policy
+    fix: Send strict-origin-when-cross-origin or stricter.
+[LOW] SECTXT-EXPIRES: security.txt needs exactly one valid Expires
+    fix: Use an RFC 3339 date.
+
+Not checked: e-mail DNS and DNSSEC (enable with --dns-domain)
