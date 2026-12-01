@@ -3,8 +3,18 @@ import re
 from ..findings import Finding
 
 SIX_MONTHS = 15_552_000
+MAX_POLICIES = 32  # no real site needs more; the number is remote input
 BROAD_SOURCES = {"*", "http:", "https:", "data:"}
 SCRIPT_WEAKNESSES = {"CSP-UNSAFE-INLINE", "CSP-UNSAFE-EVAL", "CSP-WILDCARD"}
+LEAKY_REFERRER_POLICIES = {"unsafe-url", "no-referrer-when-downgrade"}
+REFERRER_POLICIES = LEAKY_REFERRER_POLICIES | {
+    "no-referrer",
+    "origin",
+    "origin-when-cross-origin",
+    "same-origin",
+    "strict-origin",
+    "strict-origin-when-cross-origin",
+}
 
 
 def parse_csp(policy: str) -> dict[str, list[str]]:
@@ -79,6 +89,24 @@ def _cookie_findings(cookie: str, https: bool) -> list[Finding]:
     ]
 
 
+def _referrer_findings(lines: list[str]) -> list[Finding]:
+    fix = "Send strict-origin-when-cross-origin or stricter."
+    if not lines:
+        return [Finding("HDR-REFERRER", "low", "No Referrer-Policy", fix)]
+    # Browsers apply the last value they recognise.
+    known = [t for line in lines for t in (v.strip().lower() for v in line.split(",")) if t in REFERRER_POLICIES]
+    if known and known[-1] in LEAKY_REFERRER_POLICIES:
+        return [Finding("HDR-REFERRER-WEAK", "low", "Referrer-Policy can leak full URLs", fix, known[-1])]
+    return []
+
+
+def _is_framable(policies: list[dict[str, list[str]]], x_frame_options: str) -> bool:
+    ancestors = [set(p["frame-ancestors"]) for p in policies if "frame-ancestors" in p]
+    if ancestors:  # browsers then ignore X-Frame-Options
+        return all(BROAD_SOURCES & sources for sources in ancestors)
+    return x_frame_options.lower() not in ("deny", "sameorigin")
+
+
 def analyze_headers(headers: list[tuple[str, str]], https: bool) -> list[Finding]:
     values: dict[str, list[str]] = {}
     for key, value in headers:
@@ -96,7 +124,7 @@ def analyze_headers(headers: list[tuple[str, str]], https: bool) -> list[Finding
                 Finding("HDR-HSTS-MISSING", "medium", "No usable Strict-Transport-Security", "Send max-age of at least 6 months.")
             )
         else:
-            if int(age.group(1)) < SIX_MONTHS:
+            if int(age.group(1).lstrip("0")[:10] or "0") < SIX_MONTHS:  # bounded: the value is remote input
                 out.append(Finding("HDR-HSTS-SHORT", "low", "HSTS max-age is short", "Use max-age=31536000.", hsts))
             if "includesubdomains" not in hsts:
                 out.append(
@@ -109,7 +137,8 @@ def analyze_headers(headers: list[tuple[str, str]], https: bool) -> list[Finding
                     )
                 )
     # Several policies (repeated header or comma separated) are all enforced.
-    policies = [parse_csp(p) for line in values.get("content-security-policy", []) for p in line.split(",") if p.strip()]
+    texts = (p.strip() for line in values.get("content-security-policy", []) for p in line.split(","))
+    policies = [parse_csp(p) for p in list(dict.fromkeys(t for t in texts if t))[:MAX_POLICIES]]
     if policies:
         out += _combined_csp_findings(policies)
     else:
@@ -118,9 +147,8 @@ def analyze_headers(headers: list[tuple[str, str]], https: bool) -> list[Finding
         )
     if first("x-content-type-options").lower() != "nosniff":
         out.append(Finding("HDR-NOSNIFF", "low", "MIME sniffing is not disabled", "Send X-Content-Type-Options: nosniff."))
-    if "referrer-policy" not in values:
-        out.append(Finding("HDR-REFERRER", "low", "No Referrer-Policy", "Send strict-origin-when-cross-origin or stricter."))
-    if not any("frame-ancestors" in p for p in policies) and first("x-frame-options").lower() not in ("deny", "sameorigin"):
+    out += _referrer_findings(values.get("referrer-policy", []))
+    if _is_framable(policies, first("x-frame-options")):
         out.append(Finding("HDR-FRAMING", "medium", "Page can be framed (clickjacking)", "Add frame-ancestors 'none' or 'self'."))
     if "permissions-policy" not in values:
         out.append(Finding("HDR-PERMISSIONS", "info", "No Permissions-Policy", "Disable browser features the site does not use."))
@@ -136,7 +164,7 @@ def analyze_headers(headers: list[tuple[str, str]], https: bool) -> list[Finding
             )
         )
     for key in ("server", "x-powered-by"):
-        if re.search(r"\d+\.\d+", first(key)):
+        if re.search(r"\d\.\d", first(key)):
             out.append(
                 Finding(
                     "HDR-VERSION-DISCLOSURE",
