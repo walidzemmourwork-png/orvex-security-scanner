@@ -1,4 +1,4 @@
-ORVEX Security Scanner 0.1.0
+ORVEX Security Scanner 0.3.0
 Target: http://127.0.0.1:8080/WebGoat/login
 HTTP requests sent: 7
 

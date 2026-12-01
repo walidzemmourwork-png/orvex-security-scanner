@@ -3,9 +3,11 @@
 import contextlib
 import io
 import json
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from orvexscan.cli import main
 
@@ -21,6 +23,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/out":
             self.send_response(302)
             self.send_header("Location", "http://out-of-scope.test/")
+            self.end_headers()
+            return
+        if self.path == "/accent":
+            self.send_response_only(200)
+            self.send_header("Server", "Caf\xe9/1.2")
             self.end_headers()
             return
         body = b"API_KEY=do-not-print-me\n" if self.path == "/.env" else b"hello"
@@ -96,6 +103,35 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(self.url, out)
         self.assertIn("MEDIUM", out)
+
+    def test_text_report_survives_a_console_that_cannot_encode_remote_text(self):
+        raw = io.BytesIO()
+        console = io.TextIOWrapper(raw, encoding="ascii")
+        args = [self.url + "/accent", "--authorize", "127.0.0.1", "--allow-private", "--delay", "0"]
+        with contextlib.redirect_stdout(console):
+            code = main(args)
+        console.flush()
+        self.assertEqual(code, 0)
+        self.assertIn(b"Caf?/1.2", raw.getvalue())
+
+    def test_unwritable_output_file_exits_2_with_a_message(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code, _, err = self.scan("/", "-o", str(Path(folder, "missing", "report.txt")))
+        self.assertEqual(code, 2)
+        self.assertIn("cannot write", err)
+
+    def test_impossible_timing_options_are_rejected_before_any_request(self):
+        for option, value in (
+            ("--timeout", "-1"),
+            ("--timeout", "0"),
+            ("--timeout", "nan"),
+            ("--delay", "inf"),
+            ("--delay", "-1"),
+        ):
+            with self.subTest(option=option, value=value):
+                with self.assertRaises(SystemExit) as ctx:
+                    self.scan("/", option, value)
+                self.assertEqual((ctx.exception.code, SEEN), (2, []))
 
     def test_unreachable_target_exits_3(self):
         code, _, _ = self.run_cli("http://127.0.0.1:1", "--authorize", "127.0.0.1", "--allow-private", "--delay", "0")

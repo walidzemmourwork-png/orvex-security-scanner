@@ -1,0 +1,37 @@
+ORVEX Security Scanner 0.3.0
+Target: http://127.0.0.1:8765/
+HTTP requests sent: 7
+
+[HIGH] FILE-EXPOSED: Sensitive file is publicly readable
+    evidence: /.env
+    fix: Remove it, block the path and rotate any exposed secret.
+[MEDIUM] CSP-UNSAFE-INLINE: CSP allows inline scripts
+    fix: Use nonces or hashes instead of 'unsafe-inline'.
+[MEDIUM] HDR-FRAMING: Page can be framed (clickjacking)
+    fix: Add frame-ancestors 'none' or 'self'.
+[MEDIUM] HTTP-PLAINTEXT: Content is served without TLS
+    fix: Serve the site over HTTPS.
+[LOW] COOKIE-HTTPONLY: Cookie without HttpOnly
+    evidence: cookie name: session
+    fix: Set HttpOnly unless the application requires otherwise.
+[LOW] COOKIE-SAMESITE: Cookie without SameSite
+    evidence: cookie name: session
+    fix: Set SameSite unless the application requires otherwise.
+[LOW] CSP-BASE-URI: CSP does not restrict <base>
+    fix: Add base-uri 'self' or 'none'.
+[LOW] CSP-OBJECT-SRC: CSP does not block plugins
+    fix: Add object-src 'none'.
+[LOW] HDR-NOSNIFF: MIME sniffing is not disabled
+    fix: Send X-Content-Type-Options: nosniff.
+[LOW] HDR-REFERRER-WEAK: Referrer-Policy can leak full URLs
+    evidence: unsafe-url
+    fix: Send strict-origin-when-cross-origin or stricter.
+[INFO] HDR-PERMISSIONS: No Permissions-Policy
+    fix: Disable browser features the site does not use.
+[INFO] HDR-VERSION-DISCLOSURE: Software version disclosed
+    evidence: DemoServer/1.4.2
+    fix: Remove the version from server.
+[INFO] SECTXT-MISSING: No security.txt
+    fix: Publish /.well-known/security.txt (RFC 9116).
+
+Not checked: e-mail DNS and DNSSEC (enable with --dns-domain)

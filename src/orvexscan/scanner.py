@@ -40,12 +40,12 @@ def _landing_page(fetcher: Fetcher, target: Target, result: Result) -> tuple[Tar
                 break
             response = fetcher.get(following)
             target = following
-        except ScopeError:
+        except (ScopeError, ValueError):  # ValueError: urljoin rejects some URLs
             result.findings.append(
                 Finding(
                     "SCOPE-REDIRECT",
                     "info",
-                    "Redirect leaves the authorized scope (not followed)",
+                    "Redirect not followed (out of scope or not a valid URL)",
                     "Authorize that host too if you own it.",
                     location[:200],
                 )
@@ -68,12 +68,69 @@ def _check_tls(fetcher: Fetcher, target: Target, result: Result, now: dt.datetim
     return not error
 
 
+def _check_https_redirect(fetcher: Fetcher, final: Target, result: Result) -> None:
+    if final.scheme == "http":
+        result.findings.append(Finding("HTTP-PLAINTEXT", "medium", "Content is served without TLS", "Serve the site over HTTPS."))
+        return
+    if final.port != 443:
+        return
+    try:
+        plain = fetcher.get(Target("http", final.host, 80, "/"))
+    except (FetchError, ScopeError, ResolveError) as exc:
+        result.notes.append(f"HTTP to HTTPS redirect: {exc}")
+        return
+    if not plain.header("location").lower().startswith("https://"):
+        result.findings.append(
+            Finding("HTTP-NO-REDIRECT", "medium", "HTTP does not redirect to HTTPS", "Answer with 301 to https://.")
+        )
+
+
+def _check_securitytxt(fetcher: Fetcher, final: Target, result: Result, now: dt.datetime) -> None:
+    try:
+        _, response = _landing_page(fetcher, replace(final, path="/.well-known/security.txt"), result)
+    except FetchError as exc:
+        result.notes.append(f"security.txt: {exc}")
+        return
+    body = response.body.decode("utf-8", "replace")
+    result.findings += analyze_securitytxt(response.status, response.header("content-type"), body, now)
+
+
+def _check_exposed_files(fetcher: Fetcher, final: Target, result: Result) -> None:
+    for path in PROBES:
+        try:
+            probe = fetcher.get(replace(final, path=path))
+        except FetchError as exc:
+            result.notes.append(f"file probe {path}: {exc}")
+            continue
+        if exposed(path, probe.status, probe.body):
+            result.findings.append(
+                Finding(
+                    "FILE-EXPOSED",
+                    "high",
+                    "Sensitive file is publicly readable",
+                    "Remove it, block the path and rotate any exposed secret.",
+                    path,
+                )
+            )
+
+
+def _check_email_dns(domain: str, resolver: str | None, result: Result) -> None:
+    try:
+        server = resolver or dnsclient.system_nameserver()
+        result.findings += analyze_email_dns(
+            dnsclient.query(domain, dnsclient.TXT, server),
+            dnsclient.query(f"_dmarc.{domain}", dnsclient.TXT, server),
+            dnsclient.query(domain, dnsclient.DS, server),
+        )
+    except dnsclient.DnsError as exc:
+        result.notes.append(f"DNS: {exc}")
+
+
 def scan(
     fetcher: Fetcher, target: Target, probe_files: bool = False, resolver: str | None = None, dns_domain: str | None = None
 ) -> Result:
     result = Result(target.url)
     now = dt.datetime.now(dt.UTC)
-    notes = result.notes
 
     if target.scheme == "https" and not _check_tls(fetcher, target, result, now):
         return result
@@ -83,56 +140,16 @@ def scan(
         _check_tls(fetcher, final, result, now)
     result.findings += analyze_headers(response.headers, final.scheme == "https")
     if response.status >= 300:
-        notes.append(f"headers were read from an HTTP {response.status} response")
+        result.notes.append(f"headers were read from an HTTP {response.status} response")
 
-    if final.scheme == "http":
-        result.findings.append(Finding("HTTP-PLAINTEXT", "medium", "Content is served without TLS", "Serve the site over HTTPS."))
-    elif final.port == 443:
-        try:
-            plain = fetcher.get(Target("http", final.host, 80, "/"))
-            if not plain.header("location").lower().startswith("https://"):
-                result.findings.append(
-                    Finding("HTTP-NO-REDIRECT", "medium", "HTTP does not redirect to HTTPS", "Answer with 301 to https://.")
-                )
-        except (FetchError, ScopeError, ResolveError) as exc:
-            notes.append(f"HTTP to HTTPS redirect: {exc}")
-
-    try:
-        _, txt = _landing_page(fetcher, replace(final, path="/.well-known/security.txt"), result)
-        result.findings += analyze_securitytxt(txt.status, txt.header("content-type"), txt.body.decode("utf-8", "replace"), now)
-    except FetchError as exc:
-        notes.append(f"security.txt: {exc}")
-
+    _check_https_redirect(fetcher, final, result)
+    _check_securitytxt(fetcher, final, result, now)
     if probe_files:
-        for path in PROBES:
-            try:
-                probe = fetcher.get(replace(final, path=path))
-            except FetchError as exc:
-                notes.append(f"file probe {path}: {exc}")
-                continue
-            if exposed(path, probe.status, probe.body):
-                result.findings.append(
-                    Finding(
-                        "FILE-EXPOSED",
-                        "high",
-                        "Sensitive file is publicly readable",
-                        "Remove it, block the path and rotate any exposed secret.",
-                        path,
-                    )
-                )
+        _check_exposed_files(fetcher, final, result)
     else:
-        notes.append("exposed files (enable with --probe-files)")
-
+        result.notes.append("exposed files (enable with --probe-files)")
     if dns_domain:
-        try:
-            server = resolver or dnsclient.system_nameserver()
-            result.findings += analyze_email_dns(
-                dnsclient.query(dns_domain, dnsclient.TXT, server),
-                dnsclient.query(f"_dmarc.{dns_domain}", dnsclient.TXT, server),
-                dnsclient.query(dns_domain, dnsclient.DS, server),
-            )
-        except dnsclient.DnsError as exc:
-            notes.append(f"DNS: {exc}")
+        _check_email_dns(dns_domain, resolver, result)
     else:
-        notes.append("e-mail DNS and DNSSEC (enable with --dns-domain)")
+        result.notes.append("e-mail DNS and DNSSEC (enable with --dns-domain)")
     return result
